@@ -27,8 +27,8 @@
 #include "uobj.h"                /* (0.32.22: up here for the teardown gate; flight.c's include is then a no-op) */
 #include "unittab.h"             /* the spawner's id -> unit table (Saint Alessia's 50-round run, lag-1) */
 
-#define RT_VERSION           L"0.32.43"
-#define RT_VERSION_A         "0.32.43"      /* SV_Version()'s: keep in step with RT_VERSION */
+#define RT_VERSION           L"0.32.44"
+#define RT_VERSION_A         "0.32.44"      /* SV_Version()'s: keep in step with RT_VERSION */
 #define SURVIVAL_MISSION_ID  9101          /* our row in DT_LiveMissionTable (Stonehenge: 9001) */
 #define SURVIVAL_ARGS        L"SurvivalMode" /* StringArgs of our main-menu row               */
 #define SURVIVAL_HOST_ARGS   L"SurvivalHost" /* StringArgs of the SURVIVAL CO-OP: HOST row    */
@@ -44,17 +44,23 @@
 #define PATH_CAP             1024
 #define EXPORT __declspec(dllexport)
 
-/* vtable slots and object offsets (from Stonehenge's main.dll, same game build) */
-#define VT_BASE_SLOT         0xDF
-#define VT_DECIDE_SLOT       0xEE
-#define VT_NEXT_SLOT         0x111
-#define VF_SELECTED_CMD      0xF4          /* widget -> selected command row                 */
-#define VF_LIST_POS          0xF3          /* widget -> selected list position (int16)      */
+/* vtable slots and object offsets (from Stonehenge's main.dll). The game update of 2026-12-01 added a virtual to the
+ * menu widgets' base class below these slots: every menu slot moved up by one (0xDF -> 0xE0 ...; docs/re/
+ * GAME_UPDATES.md). The slots below are that build's; g_vtShift adds any later move, read at start from the decides'
+ * own selected-command call (VtShiftRead: -1 on the builds before it). The game instance shrank by 0x20 there too:
+ * its campaign context is read from the code that gets it (GiContextRead), GI_CAMPAIGN_CONTEXT if that code moved. */
+static int32_t g_vtShift;                          /* menu slots moved since the build of 2026-12-01               */
+static int32_t g_giContext = 0x8C0;                /* the game instance's campaign context (0x8E0 before 2026-12-01) */
+#define VT_BASE_SLOT         (0xE0 + g_vtShift)
+#define VT_DECIDE_SLOT       (0xEF + g_vtShift)
+#define VT_NEXT_SLOT         (0x112 + g_vtShift)
+#define VF_SELECTED_CMD      (0xF5 + g_vtShift)  /* widget -> selected command row                 */
+#define VF_LIST_POS          (0xF4 + g_vtShift)  /* widget -> selected list position (int16)      */
 #define VF_WORLD             0x31          /* UObject::GetWorld                              */
 #define CMD_STRING_ARGS      0x130         /* FString StringArgs in LiveMenuCommandsDataTable */
 #define CMD_STORED_DIFF      0x160         /* byte                                          */
 #define WORLD_GAME_INSTANCE  0x1D8
-#define GI_CAMPAIGN_CONTEXT  0x8E0
+#define GI_CAMPAIGN_CONTEXT  g_giContext
 #define CTX_MISSION_ID       0xF38
 #define CTX_MODE             0xF60
 
@@ -1071,6 +1077,87 @@ static void** FindVtable(uint8_t* decide, int wantNext)
     return NULL;
 }
 
+/* (game update of 2026-12-01) The three decides call the widget's selected-command getter as `call [rax+disp32]`
+ * (FF 90): its slot, disp / 8, was 0xF4 before that update and 0xF5 after it, and every menu slot moved with it (a
+ * virtual added below them). g_vtShift is how far they are from that build's, so a later move of the same kind is
+ * followed without a new runtime. */
+static void VtShiftRead(void)
+{
+    struct { uint8_t* f; int at; const wchar_t* what; } src[3] = {
+        { g_fMainDecide, 44, L"main menu decide" }, { g_fDiffDecide, 21, L"difficulty decide" },
+        { g_fHangarDecide, 26, L"landing menu decide" } };
+    for (int i = 0; i < 3; ++i) {
+        uint8_t* c = src[i].f ? src[i].f + src[i].at : NULL;
+        if (!c || !Readable(c, 6) || c[0] != 0xFF || c[1] != 0x90) continue;
+        int32_t d = *(int32_t*)(c + 2), shift = d / 8 - 0xF5;
+        if ((d & 7) || shift < -16 || shift > 16) { Log(L"menu slots: %s calls +%x, not a menu slot; not used", src[i].what, (uint32_t)d); continue; }
+        g_vtShift = shift;
+        Log(L"menu slots: the %s's selected-command call is slot %x: base %x, decide %x, next %x (%d from the build of 2026-12-01)",
+            src[i].what, (uint32_t)(d / 8), (uint32_t)VT_BASE_SLOT, (uint32_t)VT_DECIDE_SLOT, (uint32_t)VT_NEXT_SLOT, shift);
+        return;
+    }
+    Log(L"menu slots: no decide's selected-command call read; the slots of the game build of 2026-12-01");
+}
+
+/* (game update of 2026-12-01) The game instance's campaign context, read from the code that gets it: set difficulty
+ * (+0x43) calls the world's context getter, then compares the context's mode (+0x48: cmp byte [rax+CTX_MODE], 1);
+ * that getter ends `mov rax, [rbx+disp32]; add rsp, 0x20; pop rbx; ret` (0x8C0 in that build, 0x8E0 before). */
+static void GiContextRead(void)
+{
+    uint8_t* f = (uint8_t*)g_setDifficulty;
+    if (!f || !Readable(f + 0x43, 12) || f[0x43] != 0xE8 || f[0x48] != 0x80 || f[0x49] != 0xB8 ||
+        *(int32_t*)(f + 0x4a) != CTX_MODE) {
+        Log(L"campaign context: set difficulty isn't the expected shape; the game instance's +%x kept", (uint32_t)g_giContext);
+        return;
+    }
+    uint8_t* g = Rel32(f + 0x43);
+    for (int i = 0; InGame(g) && Readable(g + i, 13) && i < 0x80; ++i) {
+        if (g[i] == 0x48 && g[i + 1] == 0x8B && g[i + 2] == 0x83 && !memcmp(g + i + 7, "\x48\x83\xC4\x20\x5B\xC3", 6)) {
+            int32_t off = *(int32_t*)(g + i + 3);
+            if (off <= 0x200 || off >= 0x4000 || (off & 7)) break;
+            if (off != g_giContext) Log(L"campaign context: the game instance's +%x (read from %p), not +%x", (uint32_t)off, g, (uint32_t)g_giContext);
+            else Log(L"campaign context: the game instance's +%x (read from %p)", (uint32_t)off, g);
+            g_giContext = off;
+            return;
+        }
+    }
+    Log(L"campaign context: its getter %p not read; the game instance's +%x kept", g, (uint32_t)g_giContext);
+}
+
+/* (game update of 2026-12-01) kSigDiffNext's lea displacement changes with every game update: when it misses, the
+ * difficulty page's next-menu function is taken from the vtables holding the difficulty decide: the one whose slot
+ * function has kSigDiffNext's first 12 bytes and whose lea names L"CampaignFreeMission". */
+typedef struct { uint8_t* found; int n; } DnCtx;
+static int DiffNextIsMission(const uint8_t* f)
+{
+    static const wchar_t want[] = L"CampaignFreeMission";
+    if (!InGame(f) || !Readable(f, 16) || memcmp(f, kSigDiffNext, 12)) return 0;
+    const uint8_t* s = f + 16 + *(int32_t*)(f + 12);
+    return Readable(s, sizeof(want)) && !memcmp(s, want, sizeof(want));
+}
+static void DnRegion(uint8_t* p, size_t n, void* vctx)
+{
+    DnCtx* c = (DnCtx*)vctx;
+    uint8_t* end = p + n;
+    p = (uint8_t*)(((uintptr_t)p + 7) & ~(uintptr_t)7);
+    for (; p + 8 * (VT_NEXT_SLOT + 1) <= end; p += 8) {
+        void** v = (void**)p;
+        if (v[VT_BASE_SLOT] != g_fBase || v[VT_DECIDE_SLOT] != g_fDiffDecide) continue;
+        uint8_t* nxt = (uint8_t*)v[VT_NEXT_SLOT];
+        if (DiffNextIsMission(nxt) && nxt != c->found) { c->found = nxt; ++c->n; }
+    }
+}
+static void DiffNextByString(void)
+{
+    if (g_fDiffNext || !g_fBase || !g_fDiffDecide) return;
+    DnCtx c = { NULL, 0 };
+    for (int s = 0; s < g_nsec; ++s)
+        if (!(g_sec[s].ch & IMAGE_SCN_MEM_EXECUTE)) ForRegions(g_sec[s].start, g_sec[s].len, DnRegion, &c);
+    if (c.n == 1) g_fDiffNext = c.found;
+    Log(L"difficulty next menu: its signature missed; %s (%d by L\"CampaignFreeMission\")",
+        c.n == 1 ? L"taken from the difficulty page's vtable" : L"not found", c.n);
+}
+
 /* One pass over the game's code for every signature (as shipped, or behind another mod's jump). */
 static void FindFunctions(void)
 {
@@ -1079,10 +1166,11 @@ static void FindFunctions(void)
     HookedPattern(xp, xm, 15, kSigText + 15, sizeof(kSigText) - 15);
     HookedPattern(vp, vm, 15, kSigPauseValidity + 15, sizeof(kSigPauseValidity) - 15);
     HookedPattern(hp, hm, 15, kSigHangarDecide + 15, sizeof(kSigHangarDecide) - 15);
+    hm[28] = hm[29] = 0;                                  /* (its vfunc displacement, as kSigHangarDecideMask) */
     HookedPattern(ip, im, 16, kSigBuildInput + 16, sizeof(kSigBuildInput) - 16);
     Pattern p[] = {
         { kSigBase,       NULL, sizeof(kSigBase),       NULL, 0 }, { kSigMainDecide, kSigMainDecideMask, sizeof(kSigMainDecide), NULL, 0 },
-        { kSigDiffDecide, NULL, sizeof(kSigDiffDecide), NULL, 0 }, { kSigDiffNext,      NULL, sizeof(kSigDiffNext),      NULL, 0 },
+        { kSigDiffDecide, kSigDiffDecideMask, sizeof(kSigDiffDecide), NULL, 0 }, { kSigDiffNext, NULL, sizeof(kSigDiffNext), NULL, 0 },
         { kSigGotoMenu,   NULL, sizeof(kSigGotoMenu),   NULL, 0 }, { kSigSetDifficulty, kSigSetDifficultyMask, sizeof(kSigSetDifficulty), NULL, 0 },
         { kSigTransition, NULL, sizeof(kSigTransition), NULL, 0 }, { tp, tm, sizeof(kSigTransition) + sizeof(kSigTransitionTail), NULL, 0 },
         { kSigText,       NULL, sizeof(kSigText),       NULL, 0 }, { xp, xm, sizeof(kSigText), NULL, 0 },
@@ -1098,7 +1186,7 @@ static void FindFunctions(void)
         { kSigBgmPlay,        kSigBgmPlayMask,     sizeof(kSigBgmPlay),     NULL, 0 },
         { kSigRemoteEvent,    kSigRemoteEventMask, sizeof(kSigRemoteEvent), NULL, 0 },
         { kSigPauseValidity,  NULL, sizeof(kSigPauseValidity), NULL, 0 }, { vp, vm, sizeof(kSigPauseValidity), NULL, 0 },
-        { kSigHangarDecide,   NULL, sizeof(kSigHangarDecide),  NULL, 0 }, { hp, hm, sizeof(kSigHangarDecide),  NULL, 0 },
+        { kSigHangarDecide,   kSigHangarDecideMask, sizeof(kSigHangarDecide), NULL, 0 }, { hp, hm, sizeof(kSigHangarDecide),  NULL, 0 },
         { kSigMusicTick,      NULL, sizeof(kSigMusicTick),     NULL, 0 }, { kSigMusicNext, NULL, sizeof(kSigMusicNext), NULL, 0 },
         { kSigBuildInput,     NULL, sizeof(kSigBuildInput),    NULL, 0 }, { ip, im, sizeof(kSigBuildInput), NULL, 0 },
         { kSigAITeleportTo,   NULL, sizeof(kSigAITeleportTo),  NULL, 0 },
@@ -1239,6 +1327,9 @@ static void FindFunctions(void)
         g_fArmSpecial, g_fGearSite);
     Log(L"guard: AI unit effect update %p, a second unit update %p, target entry check %p; coop2mp: plane electronic update %p",
         g_fUnitFxFrame, g_fUnitFx2Frame, g_fTargetCheck, g_fPlaneEw);
+    VtShiftRead();                                       /* (game update of 2026-12-01: the menu slots) */
+    GiContextRead();
+    DiffNextByString();
     __atomic_store_n(&g_scanned, 1, __ATOMIC_RELEASE);
 }
 
@@ -1258,7 +1349,7 @@ static int Install(void)
     else Log(L"landing menu decide not found; the airfield shop rows do nothing");
     if (g_fMusicTick && HookInline(g_fMusicTick, 15, (void*)OnMusicTick, (void**)&g_nextMusicTick, L"music player clock")) {}
     else Log(L"music player clock not found; its tracks can still end early after a pause");
-    if (g_fMusicNext && HookInline(g_fMusicNext, 16, (void*)OnMusicNext, (void**)&g_nextMusicNext, L"music player next track")) {}
+    if (g_fMusicNext && HookInline(g_fMusicNext, MUSIC_NEXT_PROLOGUE, (void*)OnMusicNext, (void**)&g_nextMusicNext, L"music player next track")) {}
     else Log(L"music player next track not found (log only)");
     if (g_fMusicBuild && HookInline(g_fMusicBuild, 16, (void*)OnMusicBuild, (void**)&g_nextMusicBuild, L"music player track list")) {}
     else Log(L"music player track list build not found; Survival adds no tracks to the music player");

@@ -4,7 +4,12 @@
 #define SIGS_H
 #include <stdint.h>
 
-/* slot 0xDF of both menu vtables */
+/* (game update of 2026-12-01: a virtual was added to the menu widgets' base class below slot 0xDF, so every menu slot
+ * moved up by one (0xE0 / 0xEF / 0x112 / 0xF5 in that build) and the decides' `call [rax+0x7a0]` (the selected command)
+ * became `call [rax+0x7a8]`: that displacement is wildcarded in the three decide signatures, and survival_rt.c reads it
+ * back to tell how far the slots moved (g_vtShift). Check every signature after a game update with
+ * `python -I tools/re/sigscan.py`.) */
+/* slot 0xDF of both menu vtables (0xE0 since 2026-12-01) */
 static const uint8_t kSigBase[24] = {
     0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48,
     0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0x49, 0x20, 0x48, 0x8B,
@@ -18,22 +23,28 @@ static const uint8_t kSigMainDecide[48] = {
 };
 static const uint8_t kSigMainDecideMask[48] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
 };
-/* (game update of 2026-11-02: the cookie load's displacement wildcarded, 0x147b3fa10 in that build) */
+/* (game update of 2026-11-02: the cookie load's displacement wildcarded, 0x147b3fa10 in that build; 2026-12-01: the
+ * selected-command call's displacement too (bytes 46-47: 0x7a0, then 0x7a8), 0x147b5a380 in that build) */
 /* difficulty page decide (vtable B slot 0xEE) */
 static const uint8_t kSigDiffDecide[24] = {
     0x40, 0x55, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB1, 0x48, 0x81, 0xEC, 0xA8,
     0x00, 0x00, 0x00, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0xF9, 0xFF, 0x90, 0xA0,
 };
+static const uint8_t kSigDiffDecideMask[24] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0,
+};
+/* (2026-12-01: the selected-command call's displacement byte wildcarded; 0x147b1cae0 in that build) */
 /* difficulty page next menu (vtable B slot 0x111) */
 static const uint8_t kSigDiffNext[16] = {
     0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xDA, 0x4C, 0x8D, 0x15,
-    0xD0, 0xD4, 0x92, 0x05,
+    0x80, 0xD8, 0x93, 0x05,
 };
-/* (2026-11-02 build: 0x146eb70a0. Its lea of L"CampaignFreeMission" is all that tells it from the other FName
- * builders (CampaignFreeFlight's differs only there), so this one breaks on every game update: re-find it as slot
- * 0x111 of the difficulty vtable whose string is CampaignFreeMission.) */
+/* (2026-11-02 build: 0x146eb70a0; 2026-12-01 build: 0x146ebb340. Its lea of L"CampaignFreeMission" is all that tells
+ * it from the other FName builders (CampaignFreeFlight's differs only there), so this one breaks on every game update:
+ * re-find it as slot 0x111 (0x112 since 2026-12-01) of the difficulty vtable whose string is CampaignFreeMission.
+ * survival_rt.c does that itself now when this signature misses (DiffNextByString).) */
 /* go to menu (page, menu id) */
 static const uint8_t kSigGotoMenu[24] = {
     0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
@@ -205,6 +216,10 @@ static const uint8_t kSigHangarDecide[39] = {
     0x8B, 0xD9, 0xFF, 0x90, 0xA0, 0x07, 0x00, 0x00, 0x83, 0xB8, 0x38, 0x01,
     0x00, 0x00, 0x00,
 };
+/* (2026-12-01: the vfunc displacement (bytes 28-29: 0x7a0, then 0x7a8) wildcarded; 0x147b0c020 in that build) */
+static const uint8_t kSigHangarDecideMask[39] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+};
 
 /* The music player's track clock: ULiveMenuMusicControlObject's tickable Tick (0x147b28560, this = object + 0x28,
  * xmm1 = delta). Prologue: push rbx; sub rsp, 0x20; movss xmm2, [rcx+0x38]; lea rbx, [rcx-0x28] (15 bytes, no
@@ -213,10 +228,16 @@ static const uint8_t kSigMusicTick[18] = {
     0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xF3, 0x0F, 0x10, 0x51, 0x38, 0x48, 0x8D, 0x59, 0xD8, 0x0F, 0x28, 0xC2,
 };
 
-/* ULiveMusicPlayerSoundManager PlayNext (0x147b3a230, rcx = the manager), run when a track's clock reaches its length
- * or the player skips. Prologue: push rbx; sub rsp, 0x70; cmp byte [rcx+0x144], 0; mov rbx, rcx (16 bytes). */
-static const uint8_t kSigMusicNext[16] = {
-    0x40, 0x53, 0x48, 0x83, 0xEC, 0x70, 0x80, 0xB9, 0x44, 0x01, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xD9,
+/* ULiveMusicPlayerSoundManager PlayNext (rcx = the manager), run when a track's clock reaches its length or the player
+ * skips. The game update of 2026-12-01 rewrote it (0x147b4bf40 in that build: a new SingleLoop path, the manager's
+ * fields moved: loop type +0x101, play type +0x102, index +0x104, next +0x108, its "stopped" test +0x14c; the
+ * manager's Initialize binds it through 0x147b71960). Prologue: mov r11, rsp; push rdi; sub rsp, 0x80;
+ * cmp byte [rcx+0x14c], 0 (18 bytes, no RIP-relative operands: the hook copies 18), then mov rdi, rcx.
+ * (Before: 0x147b3a230, push rbx; sub rsp, 0x70; cmp byte [rcx+0x144], 0; mov rbx, rcx.) */
+#define MUSIC_NEXT_PROLOGUE 18
+static const uint8_t kSigMusicNext[21] = {
+    0x4C, 0x8B, 0xDC, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x80, 0xB9, 0x4C, 0x01, 0x00, 0x00, 0x00,
+    0x48, 0x8B, 0xF9,
 };
 
 /* BuildFlightInput(ALivePlayerPlane*, FPlaneInput* out) 0x147d689b0 (docs/re/SPECIAL_ROUNDS.md 13): the player's stick
@@ -722,20 +743,26 @@ static const uint8_t kSigUnitFactionMask[25] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 };
 
-/* (runtime 0.32.30) The music player's track list (docs/re/MUSIC_BANKS.md 5). The playlist database's build 0x147b26b50
- * (rcx = ULiveMusicPlayerPlaylistDatabase): 16-byte prologue push rbp; push rbx; push rsi; push rdi; push r12; push r15;
- * mov rbp, rsp; sub rsp, 0x78 (no RIP-relative code), then mov esi, [rcx+0x38]. Unique in the game build. */
-static const uint8_t kSigMusicBuild[19] = {
-    0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x78, 0x8B, 0x71, 0x38,
+/* (runtime 0.32.30) The music player's track list (docs/re/MUSIC_BANKS.md 5). The playlist database's build
+ * (rcx = ULiveMusicPlayerPlaylistDatabase). The game update of 2026-12-01 rewrote it (0x147b49170 in that build: the
+ * settings through the game instance's LiveSoundManager +0x8e8 -> +0x210, MusicPlayerDataTable +0x260 into SoundList
+ * +0x30 by 0x1478b4a30). 16-byte prologue: mov [rsp+8], rcx; push rbp; push rbx; push rsi; push rdi; push r13;
+ * lea rbp, [rsp-0x37] (no RIP-relative code), then sub rsp, 0x100; xor r13d, r13d; mov rdi, rcx.
+ * (Before: 0x147b26b50, push rbp; push rbx; push rsi; push rdi; push r12; push r15; mov rbp, rsp; sub rsp, 0x78.) */
+static const uint8_t kSigMusicBuild[29] = {
+    0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x53, 0x56, 0x57, 0x41, 0x55, 0x48, 0x8D, 0x6C, 0x24, 0xC9,
+    0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00, 0x45, 0x33, 0xED, 0x48, 0x8B, 0xF9,
 };
-/* ULiveMusicPlayerSoundManager's rebuild 0x147b296f0 (rcx = the manager): the database got, built, the manager's first
- * playlist set (+0xE0). Its Initialize's call, made again by Survival (SV_MusicBuild). Masked: the getter's call. */
-static const uint8_t kSigMusicRebuild[26] = {
-    0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xF9, 0xE8, 0x00, 0x00, 0x00, 0x00,
-    0x48, 0x8B, 0xD8, 0x48, 0x85, 0xC0, 0x74, 0x5D,
+/* ULiveMusicPlayerSoundManager's rebuild (rcx = the manager): the database got (the call masked), built, then the
+ * manager's own list (+0xf0) made again from the save's. 0x147b4aac0 in the build of 2026-12-01, whose Initialize no
+ * longer calls it (the page and the manager's start do: 0x147b36764 / 0x147b36df0 / 0x147b3bc80); Survival calls it
+ * after its AddRows (SV_MusicBuild). (Before: 0x147b296f0, called by Initialize, set the manager's +0xe0.) */
+static const uint8_t kSigMusicRebuild[30] = {
+    0x48, 0x89, 0x5C, 0x24, 0x20, 0x55, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x4C, 0x8B, 0xF1,
+    0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x08, 0x48, 0x8B, 0xC8, 0xE8,
 };
-static const uint8_t kSigMusicRebuildMask[26] = {
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+static const uint8_t kSigMusicRebuildMask[30] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 };
 
 #endif

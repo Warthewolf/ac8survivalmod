@@ -1234,10 +1234,11 @@ static int InSurvivalMission(void* obj)
  * 2026-10-29 cut the playing track 24 s short ("song skipped randomly"). Now it's the game instance of Survival's
  * level, from the spawner Lua's calls keep found (as BgmController), and the manager PlayNext is called on. */
 #define UOBJ_OUTER        0x20
-#define GI_SOUND_MANAGER  0x908          /* LiveSoundManager                                                     */
+#define GI_SOUND_MANAGER  (BG.state == 1 && BG.manager > 0 ? BG.manager : 0x8E8)   /* LiveSoundManager: the BGM node's own
+                                          * read of it (ResolveBgm), else the build of 2026-12-01's (0x908 before it) */
 #define SM_CHANNELS       0x78           /* its channel data: 8 bytes each (SFX, Voice, BGM), +7 = paused now     */
 #define SM_BGM_PAUSED     0x17
-#define MPM_CONTROLLER    0x100          /* ULiveMusicPlayerSoundManager.SoundController                          */
+#define MPM_CONTROLLER    0xE0           /* ULiveMusicPlayerSoundManager.SoundController (0x100 before 2026-12-01) */
 #define MPC_CLOCK         0x58           /* float seconds into the track                                          */
 #define MPC_LENGTH        0x5C           /* float seconds                                                         */
 typedef void (*MusicTickFn)(void* tickable, float dt);
