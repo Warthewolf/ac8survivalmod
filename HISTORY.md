@@ -4237,3 +4237,14 @@ folder (since main's 0.74.67). Pushed to main, tagged v0.75.0, the GitHub Releas
   a co-op host's world goes on only once the pause page is up (or CFG.coop.pause_page_wait_s 1.0 s on), the pause probe
   logs the view and the room. Untested in game. Public zip AC8SurvivalMode_0.75.69_Online.zip, build a6be673d,
   registered; zip_leak_test all passed.
+- 0.75.129 (2026-12-01, branch fix/public-hotfix-ac8-update: 0.75.69 + the fixes only; the user: "fix the public release
+  firstly"): AC8's update of 2026-12-01 (exe + main paks, 20:05) made 0.75.69 crash loading Survival's level
+  (LiveWorldSettings +2 fields: "Bad name index"), and the menu entry, the airfield shop, PlayNext and the jukebox
+  build/rebuild weren't found (a virtual added below the menu slots: every slot +1; the game instance -0x20; the music
+  manager rewritten). Runtime 0.32.44 (menu slots and the campaign context read from code, kSigDiffNext by its string,
+  new music sigs; tools/re/sigscan.py 70/70), tools/usmap.pkl from UE4SS's DumpUSMAP of the new game (+ the old map's
+  Blueprint classes), stock pulled again (get_stock.sh without case: NPC/Weapon -> NPC/weapon), scriptobjs.pkl remade.
+  The cooked containers are 0.75.69's own bytes. Autotest smoke 5/5 on the public zip (level loads, every hook in);
+  the menu path itself not driven (no input). Public zip AC8SurvivalMode_0.75.129_Online.zip, build f78dd3cf, NOT yet
+  registered. INSTALLED 2026-12-01. Open: the jukebox build's own log reads -1 tracks (its count offsets moved; the
+  save trimming works); pre-update stock kept in build/prepatch_2026-12-01.
